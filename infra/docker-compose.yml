@@ -1,0 +1,242 @@
+# CLAUDE.md §9. Project directory = this file's directory (infra/), so
+# relative paths below are written relative to infra/, and build contexts
+# use `..` to reach the repo root (needed so Dockerfiles can COPY shared/py-shared).
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_SUPERUSER}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD}
+      POSTGRES_DB: postgres
+      AUTH_DB_NAME: ${AUTH_DB_NAME}
+      AUTH_DB_USER: ${AUTH_DB_USER}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      INGESTION_DB_NAME: ${INGESTION_DB_NAME}
+      INGESTION_DB_USER: ${INGESTION_DB_USER}
+      INGESTION_DB_PASSWORD: ${INGESTION_DB_PASSWORD}
+      MATCH_DB_NAME: ${MATCH_DB_NAME}
+      MATCH_DB_USER: ${MATCH_DB_USER}
+      MATCH_DB_PASSWORD: ${MATCH_DB_PASSWORD}
+      WINPROB_DB_NAME: ${WINPROB_DB_NAME}
+      WINPROB_DB_USER: ${WINPROB_DB_USER}
+      WINPROB_DB_PASSWORD: ${WINPROB_DB_PASSWORD}
+      CHATBOT_DB_NAME: ${CHATBOT_DB_NAME}
+      CHATBOT_DB_USER: ${CHATBOT_DB_USER}
+      CHATBOT_DB_PASSWORD: ${CHATBOT_DB_PASSWORD}
+      SOCIAL_DB_NAME: ${SOCIAL_DB_NAME}
+      SOCIAL_DB_USER: ${SOCIAL_DB_USER}
+      SOCIAL_DB_PASSWORD: ${SOCIAL_DB_PASSWORD}
+      CLUB_DB_NAME: ${CLUB_DB_NAME}
+      CLUB_DB_USER: ${CLUB_DB_USER}
+      CLUB_DB_PASSWORD: ${CLUB_DB_PASSWORD}
+      NOTIF_DB_NAME: ${NOTIF_DB_NAME}
+      NOTIF_DB_USER: ${NOTIF_DB_USER}
+      NOTIF_DB_PASSWORD: ${NOTIF_DB_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_SUPERUSER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+    volumes:
+      - mongo_data:/data/db
+    ports:
+      - "27017:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    # MinIO's images moved off Docker Hub to quay.io.
+    image: quay.io/minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio_data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio-init:
+    # MinIO's client image moved off Docker Hub to quay.io.
+    image: quay.io/minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 $$MINIO_ROOT_USER $$MINIO_ROOT_PASSWORD &&
+      mc mb -p local/$$MINIO_BUCKET_MODELS || true
+      "
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET_MODELS: ${MINIO_BUCKET_MODELS}
+
+  auth-service:
+    build:
+      context: ..
+      dockerfile: services/auth-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${AUTH_DB_USER}:${AUTH_DB_PASSWORD}@postgres:5432/${AUTH_DB_NAME}
+      ACCESS_TOKEN_TTL_MINUTES: ${AUTH_ACCESS_TOKEN_TTL_MINUTES}
+      REFRESH_TOKEN_TTL_DAYS: ${AUTH_REFRESH_TOKEN_TTL_DAYS}
+      PRIVATE_KEY_PATH: ${AUTH_PRIVATE_KEY_PATH}
+      PUBLIC_KEY_PATH: ${AUTH_PUBLIC_KEY_PATH}
+      JWT_KID: ${AUTH_JWT_KID}
+      JWT_ISSUER: ${AUTH_JWT_ISSUER}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
+      JWKS_URL: ${JWKS_URL}
+      JWKS_CACHE_TTL_SECONDS: 600
+    volumes:
+      - ../services/auth-service/app:/app/app
+      - auth_keys:/app/keys
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Never routed by nginx (CLAUDE.md §3/§5) — internal Docker network only.
+  # Its dev-only endpoints are reached via `docker compose exec` from
+  # another container, not a host port mapping.
+  ingestion-service:
+    build:
+      context: ..
+      dockerfile: services/ingestion-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${INGESTION_DB_USER}:${INGESTION_DB_PASSWORD}@postgres:5432/${INGESTION_DB_NAME}
+      REDIS_URL: ${REDIS_URL}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
+    volumes:
+      - ../services/ingestion-service/app:/app/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  match-service:
+    build:
+      context: ..
+      dockerfile: services/match-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${MATCH_DB_USER}:${MATCH_DB_PASSWORD}@postgres:5432/${MATCH_DB_NAME}
+      REDIS_URL: ${REDIS_URL}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
+    volumes:
+      - ../services/match-service/app:/app/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  winprob-service:
+    build:
+      context: ..
+      dockerfile: services/winprob-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${WINPROB_DB_USER}:${WINPROB_DB_PASSWORD}@postgres:5432/${WINPROB_DB_NAME}
+      REDIS_URL: ${REDIS_URL}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
+    volumes:
+      - ../services/winprob-service/app:/app/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    volumes:
+      - ../gateway/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../gateway/nginx/conf.d:/etc/nginx/conf.d:ro
+    ports:
+      - "8080:80"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      match-service:
+        condition: service_healthy
+      winprob-service:
+        condition: service_healthy
+
+  # Vite dev server — CLAUDE.md §9. Talks to the gateway at localhost:8080,
+  # never directly to a backend service.
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL}
+    volumes:
+      - ../frontend:/app
+      - /app/node_modules
+    ports:
+      - "5173:5173"
+
+volumes:
+  pg_data:
+  mongo_data:
+  minio_data:
+  auth_keys:

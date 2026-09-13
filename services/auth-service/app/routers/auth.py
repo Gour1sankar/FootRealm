@@ -1,0 +1,137 @@
+"""
+CLAUDE.md §3 auth-service REST surface:
+register, login, refresh, logout, me, profile, jwks.
+
+`/me` and `/profile` are verified the same way every other FootRealm
+service verifies a token — via footrealm_shared.jwt.get_current_user,
+which fetches auth-service's own JWKS over HTTP and caches it. Even though
+this is auth-service itself, it deliberately dogfoods the shared decentralized
+verification path rather than special-casing itself.
+"""
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from footrealm_shared.jwt import UserClaims, get_current_user
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import security
+from app.db import get_db
+from app.keys import build_jwks
+from app.models import RefreshToken, User
+from app.schemas import (
+    LoginRequest,
+    ProfileUpdateRequest,
+    RefreshRequest,
+    RegisterRequest,
+    TokenResponse,
+    UserResponse,
+)
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)) -> User:
+    existing = await db.execute(
+        select(User).where((User.email == payload.email) | (User.username == payload.username))
+    )
+    if existing.scalar_one_or_none() is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Email or username already registered")
+
+    user = User(
+        email=payload.email,
+        username=payload.username,
+        hashed_password=security.hash_password(payload.password),
+        display_name=payload.display_name,
+    )
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+async def _issue_tokens(user: User, db: AsyncSession) -> TokenResponse:
+    access_token, expires_in = security.create_access_token(user.id, user.username, user.email)
+    raw_refresh, refresh_hash, refresh_expires = security.generate_refresh_token()
+
+    db.add(RefreshToken(user_id=user.id, token_hash=refresh_hash, expires_at=refresh_expires))
+    await db.commit()
+
+    return TokenResponse(access_token=access_token, refresh_token=raw_refresh, expires_in=expires_in)
+
+
+@router.post("/login", response_model=TokenResponse)
+async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
+    result = await db.execute(select(User).where(User.username == payload.username))
+    user = result.scalar_one_or_none()
+    if user is None or not security.verify_password(payload.password, user.hashed_password):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid username or password")
+
+    return await _issue_tokens(user, db)
+
+
+@router.post("/refresh", response_model=TokenResponse)
+async def refresh(payload: RefreshRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
+    token_hash = security.hash_refresh_token(payload.refresh_token)
+    result = await db.execute(select(RefreshToken).where(RefreshToken.token_hash == token_hash))
+    stored = result.scalar_one_or_none()
+
+    if stored is None or stored.revoked_at is not None or stored.expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired refresh token")
+
+    user = await db.get(User, stored.user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User no longer exists")
+
+    # Rotate on use: the presented refresh token is single-use.
+    stored.revoked_at = datetime.now(timezone.utc)
+    await db.commit()
+
+    return await _issue_tokens(user, db)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(payload: RefreshRequest, db: AsyncSession = Depends(get_db)) -> None:
+    token_hash = security.hash_refresh_token(payload.refresh_token)
+    result = await db.execute(select(RefreshToken).where(RefreshToken.token_hash == token_hash))
+    stored = result.scalar_one_or_none()
+    if stored is not None and stored.revoked_at is None:
+        stored.revoked_at = datetime.now(timezone.utc)
+        await db.commit()
+
+
+@router.get("/me", response_model=UserResponse)
+async def me(
+    claims: UserClaims = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+) -> User:
+    user = await db.get(User, uuid.UUID(claims.sub))
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    return user
+
+
+@router.patch("/profile", response_model=UserResponse)
+async def update_profile(
+    payload: ProfileUpdateRequest,
+    claims: UserClaims = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    user = await db.get(User, uuid.UUID(claims.sub))
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+
+    if payload.display_name is not None:
+        user.display_name = payload.display_name
+    if payload.avatar_url is not None:
+        user.avatar_url = payload.avatar_url
+
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+@router.get("/.well-known/jwks.json")
+async def jwks() -> dict:
+    return build_jwks(security.get_public_key())
