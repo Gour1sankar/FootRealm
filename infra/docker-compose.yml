@@ -204,6 +204,54 @@ services:
       timeout: 5s
       retries: 10
 
+  social-service:
+    build:
+      context: ..
+      dockerfile: services/social-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${SOCIAL_DB_USER}:${SOCIAL_DB_PASSWORD}@postgres:5432/${SOCIAL_DB_NAME}
+      REDIS_URL: ${REDIS_URL}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
+      JWKS_URL: ${JWKS_URL}
+      JWKS_CACHE_TTL_SECONDS: 600
+    volumes:
+      - ../services/social-service/app:/app/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  club-service:
+    build:
+      context: ..
+      dockerfile: services/club-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${CLUB_DB_USER}:${CLUB_DB_PASSWORD}@postgres:5432/${CLUB_DB_NAME}
+      REDIS_URL: ${REDIS_URL}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
+      JWKS_URL: ${JWKS_URL}
+      JWKS_CACHE_TTL_SECONDS: 600
+    volumes:
+      - ../services/club-service/app:/app/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped
@@ -218,6 +266,10 @@ services:
       match-service:
         condition: service_healthy
       winprob-service:
+        condition: service_healthy
+      social-service:
+        condition: service_healthy
+      club-service:
         condition: service_healthy
 
   # Vite dev server — CLAUDE.md §9. Talks to the gateway at localhost:8080,
