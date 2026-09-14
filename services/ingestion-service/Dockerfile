@@ -1,4 +1,4 @@
-# Build context is the repo root (see infra/docker-compose.yml).
+# Build context is the repo root (see docker-compose.yml).
 FROM python:3.12-slim
 
 WORKDIR /app

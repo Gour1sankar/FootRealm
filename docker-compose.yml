@@ -1,6 +1,6 @@
-# CLAUDE.md §9. Project directory = this file's directory (infra/), so
-# relative paths below are written relative to infra/, and build contexts
-# use `..` to reach the repo root (needed so Dockerfiles can COPY shared/py-shared).
+# CLAUDE.md §9. This file lives at the repo root, so `docker compose up`
+# works directly with no `-f` flag needed — all paths below are relative
+# to the repo root itself.
 
 services:
   postgres:
@@ -36,7 +36,7 @@ services:
       NOTIF_DB_PASSWORD: ${NOTIF_DB_PASSWORD}
     volumes:
       - pg_data:/var/lib/postgresql/data
-      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+      - ./infra/postgres-init:/docker-entrypoint-initdb.d:ro
     ports:
       - "5432:5432"
     healthcheck:
@@ -109,7 +109,7 @@ services:
 
   auth-service:
     build:
-      context: ..
+      context: .
       dockerfile: services/auth-service/Dockerfile
     restart: unless-stopped
     environment:
@@ -124,8 +124,10 @@ services:
       JWKS_URL: ${JWKS_URL}
       JWKS_CACHE_TTL_SECONDS: 600
     volumes:
-      - ../services/auth-service/app:/app/app
+      - ./services/auth-service/app:/app/app
       - auth_keys:/app/keys
+    ports:
+      - "8001:8000"  # dev convenience — Swagger UI at localhost:8001/docs
     depends_on:
       postgres:
         condition: service_healthy
@@ -136,11 +138,12 @@ services:
       retries: 10
 
   # Never routed by nginx (CLAUDE.md §3/§5) — internal Docker network only.
-  # Its dev-only endpoints are reached via `docker compose exec` from
-  # another container, not a host port mapping.
+  # The 8002 mapping below is dev-only (Swagger UI / simulate endpoint);
+  # it does not go through the gateway and CLAUDE.md's "not exposed via
+  # the gateway" still holds.
   ingestion-service:
     build:
-      context: ..
+      context: .
       dockerfile: services/ingestion-service/Dockerfile
     restart: unless-stopped
     environment:
@@ -148,7 +151,9 @@ services:
       REDIS_URL: ${REDIS_URL}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
     volumes:
-      - ../services/ingestion-service/app:/app/app
+      - ./services/ingestion-service/app:/app/app
+    ports:
+      - "8002:8000"  # dev convenience — Swagger UI at localhost:8002/docs
     depends_on:
       postgres:
         condition: service_healthy
@@ -162,7 +167,7 @@ services:
 
   match-service:
     build:
-      context: ..
+      context: .
       dockerfile: services/match-service/Dockerfile
     restart: unless-stopped
     environment:
@@ -170,7 +175,9 @@ services:
       REDIS_URL: ${REDIS_URL}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
     volumes:
-      - ../services/match-service/app:/app/app
+      - ./services/match-service/app:/app/app
+    ports:
+      - "8003:8000"  # dev convenience — Swagger UI at localhost:8003/docs
     depends_on:
       postgres:
         condition: service_healthy
@@ -184,7 +191,7 @@ services:
 
   winprob-service:
     build:
-      context: ..
+      context: .
       dockerfile: services/winprob-service/Dockerfile
     restart: unless-stopped
     environment:
@@ -192,7 +199,9 @@ services:
       REDIS_URL: ${REDIS_URL}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
     volumes:
-      - ../services/winprob-service/app:/app/app
+      - ./services/winprob-service/app:/app/app
+    ports:
+      - "8004:8000"  # dev convenience — Swagger UI at localhost:8004/docs
     depends_on:
       postgres:
         condition: service_healthy
@@ -206,7 +215,7 @@ services:
 
   social-service:
     build:
-      context: ..
+      context: .
       dockerfile: services/social-service/Dockerfile
     restart: unless-stopped
     environment:
@@ -216,7 +225,9 @@ services:
       JWKS_URL: ${JWKS_URL}
       JWKS_CACHE_TTL_SECONDS: 600
     volumes:
-      - ../services/social-service/app:/app/app
+      - ./services/social-service/app:/app/app
+    ports:
+      - "8005:8000"  # dev convenience — Swagger UI at localhost:8005/docs
     depends_on:
       postgres:
         condition: service_healthy
@@ -230,7 +241,7 @@ services:
 
   club-service:
     build:
-      context: ..
+      context: .
       dockerfile: services/club-service/Dockerfile
     restart: unless-stopped
     environment:
@@ -240,7 +251,61 @@ services:
       JWKS_URL: ${JWKS_URL}
       JWKS_CACHE_TTL_SECONDS: 600
     volumes:
-      - ../services/club-service/app:/app/app
+      - ./services/club-service/app:/app/app
+    ports:
+      - "8006:8000"  # dev convenience — Swagger UI at localhost:8006/docs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  chat-service:
+    build:
+      context: .
+      dockerfile: services/chat-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      MONGO_URL: ${CHAT_MONGO_URL}
+      REDIS_URL: ${REDIS_URL}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
+      JWKS_URL: ${JWKS_URL}
+      JWKS_CACHE_TTL_SECONDS: 600
+    volumes:
+      - ./services/chat-service/app:/app/app
+    ports:
+      - "8007:8000"  # dev convenience — Swagger UI at localhost:8007/docs
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: services/notification-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${NOTIF_DB_USER}:${NOTIF_DB_PASSWORD}@postgres:5432/${NOTIF_DB_NAME}
+      REDIS_URL: ${REDIS_URL}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
+      JWKS_URL: ${JWKS_URL}
+      JWKS_CACHE_TTL_SECONDS: 600
+    volumes:
+      - ./services/notification-service/app:/app/app
+    ports:
+      - "8008:8000"  # dev convenience — Swagger UI at localhost:8008/docs
     depends_on:
       postgres:
         condition: service_healthy
@@ -256,14 +321,18 @@ services:
     image: nginx:1.27-alpine
     restart: unless-stopped
     volumes:
-      - ../gateway/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ../gateway/nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./gateway/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./gateway/nginx/conf.d:/etc/nginx/conf.d:ro
     ports:
       - "8080:80"
     depends_on:
       auth-service:
         condition: service_healthy
       match-service:
+        condition: service_healthy
+      chat-service:
+        condition: service_healthy
+      notification-service:
         condition: service_healthy
       winprob-service:
         condition: service_healthy
@@ -276,13 +345,13 @@ services:
   # never directly to a backend service.
   frontend:
     build:
-      context: ../frontend
+      context: ./frontend
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
       VITE_API_BASE_URL: ${VITE_API_BASE_URL}
     volumes:
-      - ../frontend:/app
+      - ./frontend:/app
       - /app/node_modules
     ports:
       - "5173:5173"

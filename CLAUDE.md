@@ -214,13 +214,12 @@ FootRealm/
     winprob/{train.py, features.py, notebooks/}
     chatbot-kb-ingest/ingest_kb.py
   infra/
-    docker-compose.yml
-    docker-compose.override.yml          # dev hot-reload mounts
     postgres-init/                       # per-service DB + role creation
     seed/                                # demo seed data
   docs/
     architecture.md
     adr/
+  docker-compose.yml                     # repo root, so `docker compose up` needs no -f flag
   CLAUDE.md
   plan.md
   .env.example
@@ -230,6 +229,8 @@ FootRealm/
 ---
 
 ## 9. Docker Compose Structure
+
+`docker-compose.yml` lives at the repo root (not under `infra/`) specifically so `docker compose up` works with no `-f` flag from the repo root — `infra/` holds only the Postgres init scripts and seed data.
 
 - **Postgres**: a single `pgvector/pgvector:pg16` container hosting **one logical database per service** (`authdb`, `matchdb`, `winprobdb`, `chatbotdb`, `socialdb`, `clubdb`, `notifdb`), each with its own DB role/credentials created by `infra/postgres-init/`. This preserves "each service strictly owns its DB" at the access-control level while keeping local dev to one container. Production can later split these into separate managed Postgres instances by only changing each service's `DATABASE_URL`.
 - **MongoDB**: one `mongo:7` container for chat-service (`chatdb`).

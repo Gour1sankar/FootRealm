@@ -1,4 +1,4 @@
-COMPOSE = docker compose --env-file .env -f infra/docker-compose.yml
+COMPOSE = docker compose --env-file .env
 
 .PHONY: up down logs ps build restart auth-logs auth-shell
 

@@ -1,4 +1,4 @@
-# Build context is the repo root (see infra/docker-compose.yml) so this
+# Build context is the repo root (see docker-compose.yml) so this
 # Dockerfile can pull in shared/py-shared — CLAUDE.md §2 "Shared library".
 FROM python:3.12-slim
 

@@ -11,7 +11,7 @@ This is the phased implementation roadmap for FootRealm. See [CLAUDE.md](CLAUDE.
 **Goal**: a booting, empty shell for everything that follows.
 
 - Scaffold the monorepo directory tree from CLAUDE.md §8.
-- `infra/docker-compose.yml` with stub containers: Postgres (`pgvector/pgvector:pg16`), Redis, MongoDB, MinIO, nginx (empty config).
+- `docker-compose.yml` (repo root, so `docker compose up` needs no `-f` flag) with stub containers: Postgres (`pgvector/pgvector:pg16`), Redis, MongoDB, MinIO, nginx (empty config).
 - `infra/postgres-init/` scripts to create the 7 per-service databases + roles.
 - `shared/py-shared` skeleton package (empty modules for `jwt.py`, `events.py`, `logging.py`, `health.py`, installable editable).
 - `.env.example`, `Makefile` with common commands (`make up`, `make down`, `make logs`).
