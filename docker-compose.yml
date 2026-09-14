@@ -317,6 +317,81 @@ services:
       timeout: 5s
       retries: 10
 
+  chatbot-service:
+    build:
+      context: .
+      dockerfile: services/chatbot-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${CHATBOT_DB_USER}:${CHATBOT_DB_PASSWORD}@postgres:5432/${CHATBOT_DB_NAME}
+      REDIS_URL: ${REDIS_URL}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
+      JWKS_URL: ${JWKS_URL}
+      JWKS_CACHE_TTL_SECONDS: 600
+      LLM_PROVIDER: ${LLM_PROVIDER}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL}
+      EMBEDDING_MODEL_NAME: ${EMBEDDING_MODEL_NAME}
+      RERANK_MODEL_NAME: ${RERANK_MODEL_NAME}
+      CHATBOT_RATE_LIMIT_PER_MINUTE: ${CHATBOT_RATE_LIMIT_PER_MINUTE}
+      CHATBOT_RATE_LIMIT_PER_DAY: ${CHATBOT_RATE_LIMIT_PER_DAY}
+      CHATBOT_CACHE_SIM_THRESHOLD: ${CHATBOT_CACHE_SIM_THRESHOLD}
+      CHATBOT_GENERAL_CACHE_TTL_SECONDS: ${CHATBOT_GENERAL_CACHE_TTL_SECONDS}
+    volumes:
+      - ./services/chatbot-service/app:/app/app
+    ports:
+      - "8009:8000"  # dev convenience — Swagger UI at localhost:8009/docs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Offline KB ingestion — CLAUDE.md §7/§9. `profiles: ["tools"]` keeps this
+  # out of `docker compose up`; run explicitly via
+  # `docker compose run --rm chatbot-kb-ingest`. Reuses chatbot-service's
+  # own image (same deps needed: embedding model, pgvector), entrypoint
+  # overridden to the ingest script instead of the API server.
+  chatbot-kb-ingest:
+    build:
+      context: .
+      dockerfile: services/chatbot-service/Dockerfile
+    profiles: ["tools"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${CHATBOT_DB_USER}:${CHATBOT_DB_PASSWORD}@postgres:5432/${CHATBOT_DB_NAME}
+      REDIS_URL: ${REDIS_URL}
+      EMBEDDING_MODEL_NAME: ${EMBEDDING_MODEL_NAME}
+    entrypoint: ["python", "/app/training/chatbot-kb-ingest/ingest_kb.py"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Offline retrieval/answer-quality eval — CLAUDE.md §7 "Offline
+  # evaluation". Same `profiles: ["tools"]` pattern; run via
+  # `docker compose run --rm chatbot-eval`.
+  chatbot-eval:
+    build:
+      context: .
+      dockerfile: services/chatbot-service/Dockerfile
+    profiles: ["tools"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${CHATBOT_DB_USER}:${CHATBOT_DB_PASSWORD}@postgres:5432/${CHATBOT_DB_NAME}
+      REDIS_URL: ${REDIS_URL}
+      EMBEDDING_MODEL_NAME: ${EMBEDDING_MODEL_NAME}
+      RERANK_MODEL_NAME: ${RERANK_MODEL_NAME}
+      LLM_PROVIDER: ${LLM_PROVIDER}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL}
+    entrypoint: ["python", "/app/training/chatbot-eval/run_eval.py"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped
@@ -339,6 +414,8 @@ services:
       social-service:
         condition: service_healthy
       club-service:
+        condition: service_healthy
+      chatbot-service:
         condition: service_healthy
 
   # Vite dev server — CLAUDE.md §9. Talks to the gateway at localhost:8080,

@@ -1,0 +1,15 @@
+{"question": "How long does a standard football match last?", "expected_source_contains": "ninety minutes", "expected_keywords": ["ninety", "minutes", "half"]}
+{"question": "What is the offside rule in football?", "expected_source_contains": "offside position", "expected_keywords": ["offside", "opponent", "ball"]}
+{"question": "How far is the penalty spot from the goal?", "expected_source_contains": "twelve yards", "expected_keywords": ["twelve", "yards", "penalty"]}
+{"question": "What happens if a player gets two yellow cards in one match?", "expected_source_contains": "second yellow card", "expected_keywords": ["red", "card", "sent off"]}
+{"question": "When is a corner kick awarded?", "expected_source_contains": "corner kick is awarded", "expected_keywords": ["corner", "goal line", "defending"]}
+{"question": "How many times has Brazil won the World Cup?", "expected_source_contains": "five times", "expected_keywords": ["brazil", "five", "world cup"]}
+{"question": "Which club has won the most Champions League titles?", "expected_source_contains": "Real Madrid", "expected_keywords": ["real madrid", "champions league"]}
+{"question": "How many points does a team get for a win in a domestic league?", "expected_source_contains": "three points", "expected_keywords": ["three", "points", "win"]}
+{"question": "What is a clean sheet in football?", "expected_source_contains": "does not concede", "expected_keywords": ["clean sheet", "goal", "goalkeeper"]}
+{"question": "What is a hat-trick?", "expected_source_contains": "three goals in one match", "expected_keywords": ["hat-trick", "three", "goals"]}
+{"question": "What happens if a knockout match is still tied after extra time?", "expected_source_contains": "penalty shoot-out", "expected_keywords": ["penalty", "shoot-out", "extra time"]}
+{"question": "What is a false nine?", "expected_source_contains": "drops deep", "expected_keywords": ["false nine", "centre-forward", "midfield"]}
+{"question": "What is the difference between man-marking and zonal marking?", "expected_source_contains": "zonal marking", "expected_keywords": ["man-marking", "zonal", "defender"]}
+{"question": "What is stoppage time?", "expected_source_contains": "injury time", "expected_keywords": ["stoppage", "time", "half"]}
+{"question": "What is a derby match?", "expected_source_contains": "rival clubs", "expected_keywords": ["derby", "rival", "match"]}
