@@ -20,6 +20,13 @@ def _get_model() -> SentenceTransformer:
     return _model
 
 
+def warm_up() -> None:
+    """Forces the lazy singleton to load now — called from app/main.py's
+    lifespan so a container start pays the HuggingFace Hub resolve + model
+    load cost once at boot, not on some real user's first question."""
+    _get_model()
+
+
 class MiniLMEmbeddingProvider(EmbeddingProvider):
     async def embed(self, texts: list[str]) -> list[list[float]]:
         model = _get_model()

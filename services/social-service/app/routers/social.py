@@ -81,6 +81,24 @@ async def following(user_id: uuid.UUID, db: AsyncSession = Depends(get_db)) -> l
     return [FollowResponse(user_id=f.followee_id, created_at=f.created_at) for f in result.scalars().all()]
 
 
+@router.get("/friend-requests", response_model=list[FriendRequestResponse])
+async def list_friend_requests(
+    direction: str = "incoming",
+    claims: UserClaims = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[FriendRequest]:
+    """Needed by the frontend to show pending incoming requests with an
+    Accept button (CLAUDE.md §10) — without this, a request's id is
+    unknowable to the addressee and POST /friend-requests/{id}/accept has
+    nothing to target."""
+    user_id = uuid.UUID(claims.sub)
+    column = FriendRequest.addressee_id if direction == "incoming" else FriendRequest.requester_id
+    result = await db.execute(
+        select(FriendRequest).where(column == user_id, FriendRequest.status == "pending")
+    )
+    return list(result.scalars().all())
+
+
 @router.post("/friend-requests", response_model=FriendRequestResponse, status_code=status.HTTP_201_CREATED)
 async def create_friend_request(
     payload: FriendRequestCreate,

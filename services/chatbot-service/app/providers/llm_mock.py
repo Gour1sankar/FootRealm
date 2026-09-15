@@ -5,6 +5,9 @@ calls/cost. Selected via LLM_PROVIDER=mock (the default); switch to
 LLM_PROVIDER=anthropic + ANTHROPIC_API_KEY for a real demo."""
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+
+from app.guardrails import NO_INFO_RESPONSE
 from app.providers.llm_base import LLMProvider
 
 
@@ -25,22 +28,35 @@ class MockLLMProvider(LLMProvider):
         self.call_count += 1
 
         # Deterministic, templated: quotes back the injected context so the
-        # groundedness guardrail (app/guardrails.py) has something concrete
-        # to check against, without a real model call. Live-match state
-        # takes priority over the KB context block — a real LLM would
-        # likewise favor the directly-relevant injected fact over general
-        # background knowledge.
+        # answer stays traceable to something concrete without a real model
+        # call. Live-match state takes priority over recent-results and the
+        # KB context block — a real LLM would likewise favor the
+        # directly-relevant injected fact over general background knowledge.
         live_excerpt = _extract_block(user_prompt, "live_match")[:400]
         if live_excerpt:
             return f"Based on the current match data: {live_excerpt}"
+
+        recent_excerpt = _extract_block(user_prompt, "recent_matches")[:400]
+        if recent_excerpt:
+            return f"Based on recent results: {recent_excerpt}"
 
         # Long enough to cover a full ~500-word KB chunk rather than just
         # its opening sentence, so keyword-overlap eval scoring (see
         # training/chatbot-eval/run_eval.py) reflects the whole chunk.
         context_excerpt = _extract_block(user_prompt, "context")[:2500]
         if not context_excerpt:
-            return "I don't have information on that."
+            return NO_INFO_RESPONSE
         return f"Based on the available information: {context_excerpt}"
+
+    async def generate_stream(self, system_prompt: str, user_prompt: str) -> AsyncIterator[str]:
+        # Yields word-by-word so the mock path exercises the same streaming
+        # code (StreamingResponse, frontend token-by-token rendering) as the
+        # real Gemini provider, at zero cost — same "mock mirrors the real
+        # path" philosophy CLAUDE.md §9 already documents for ingestion.
+        answer = await self.generate(system_prompt, user_prompt)
+        words = answer.split(" ")
+        for i, word in enumerate(words):
+            yield word if i == 0 else f" {word}"
 
 
 mock_llm_provider = MockLLMProvider()

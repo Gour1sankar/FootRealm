@@ -1,6 +1,6 @@
 """
 CLAUDE.md §3 auth-service REST surface:
-register, login, refresh, logout, me, profile, jwks.
+register, login, refresh, logout, me, profile, jwks, users (search).
 
 `/me` and `/profile` are verified the same way every other FootRealm
 service verifies a token — via footrealm_shared.jwt.get_current_user,
@@ -27,6 +27,7 @@ from app.schemas import (
     RegisterRequest,
     TokenResponse,
     UserResponse,
+    UserSearchResult,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -135,3 +136,37 @@ async def update_profile(
 @router.get("/.well-known/jwks.json")
 async def jwks() -> dict:
     return build_jwks(security.get_public_key())
+
+
+@router.get("/users", response_model=list[UserSearchResult])
+async def search_users(
+    q: str = "",
+    claims: UserClaims = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[User]:
+    """Username lookup — needed by the frontend's social/chat features
+    (CLAUDE.md §10) to find another user to follow, friend-request, or
+    start a DM with, since no user directory endpoint previously existed
+    anywhere in the system. Requires auth (any signed-in user) so the user
+    directory isn't world-readable; still only exposes public profile
+    fields, nothing security-sensitive."""
+    query = select(User).order_by(User.username).limit(20)
+    if q:
+        query = query.where(User.username.ilike(f"%{q}%"))
+    result = await db.execute(query)
+    return list(result.scalars().all())
+
+
+@router.get("/users/{user_id}", response_model=UserSearchResult)
+async def get_user(
+    user_id: uuid.UUID,
+    claims: UserClaims = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """Single-user lookup — lets the frontend resolve a bare user_id (as
+    returned by social/club/chat services, which store ids only, never
+    profile data — CLAUDE.md §2 database ownership) into a display name."""
+    user = await db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    return user

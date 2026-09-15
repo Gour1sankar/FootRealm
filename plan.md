@@ -126,3 +126,15 @@ This is the phased implementation roadmap for FootRealm. See [CLAUDE.md](CLAUDE.
 - Security pass: token expiry/rotation, secrets handling audit against CLAUDE.md §2, dependency audit.
 
 **Exit criteria**: the system runs a full demo scenario reliably outside a developer's laptop.
+
+---
+
+## Post-Phase-8 — Consolidation to 8 containers + real winprob model (2026-09-14)
+
+All 8 phases above were completed and verified before this addendum. This is a deliberate post-MVP architecture change, not a new numbered phase — the roadmap above stays as the historical build record; this section just explains what changed afterward and why.
+
+**What changed**: the 9 independent backend services (auth, ingestion, match, winprob, social, club, chat, notification, chatbot) plus postgres/redis/mongo/minio ran as 15 persistent containers — more operational overhead than the project needed. auth/ingestion/match/winprob/social/club/chat/notification were merged into one `api-service` container (`services/api-service/app/<module>/`, each module keeping its own DB/schema/router/background-consumer exactly as if still standalone); chatbot-service stayed separate given its heavy ML dependency footprint (torch, sentence-transformers). MongoDB and MinIO were deliberately kept, not folded away — chat's data is a genuinely better fit for Mongo than Postgres, and MinIO now backs a real trained winprob model rather than sitting unused. Net: **15 → 8 persistent containers** (`postgres`, `redis`, `mongo`, `minio`, `api-service`, `chatbot-service`, `nginx`, `frontend`).
+
+Alongside the consolidation, winprob-service's closed-form baseline heuristic (shipped in Phase 2, deliberately deferred replacing until this point) was replaced with a real trained XGBoost model — `training/winprob/train.py`, trained on synthetic simulated-match data (no real historical dataset is available in this environment), uploaded to MinIO, served via `services/api-service/app/winprob/model_loader.py`. The baseline heuristic remains in the codebase as the automatic fallback when no model has been trained yet.
+
+See CLAUDE.md §1/§3/§6/§9 for the full updated architecture description, and `docs/adr/` for the reasoning behind specific implementation choices made during this change.

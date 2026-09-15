@@ -1,17 +1,27 @@
 """Guardrails — CLAUDE.md §7 "Guardrails": input (pre-retrieval) scope/abuse
-gate, and output (post-generation) groundedness + no-fabricated-live-facts
-checks. Deliberately rules-based/lightweight rather than a second LLM call
+gate. Deliberately rules-based/lightweight rather than a second LLM call
 (CLAUDE.md §7: "not a second full LLM call") — cheap, fast, and avoids
-adding a prompt-injection surface via an untrusted classifier prompt."""
-from __future__ import annotations
+adding a prompt-injection surface via an untrusted classifier prompt.
 
-import re
+The output (post-generation) groundedness + no-fabricated-live-facts checks
+that used to live here were removed when /chatbot/query switched to
+streaming the answer token-by-token: a check that validates the *complete*
+answer can't un-show tokens the user already saw mid-stream. The remaining
+safety net is this input guardrail plus the strict system prompt
+(app/prompts.py)."""
+from __future__ import annotations
 
 DEFLECTION_RESPONSE = (
     "I can only help with football-related questions. Try asking about a "
     "match, team, competition, or the laws of the game."
 )
-GROUNDEDNESS_FALLBACK = "I don't have information on that."
+
+# The fixed "no info" text used both when a provider has nothing relevant to
+# say (empty KB context, Gemini safety-filtered/failed after retries — see
+# app/providers/llm_gemini.py and llm_mock.py) and never cached: caching it
+# would mean a transient provider failure gets replayed as the permanent
+# answer to a question the KB may actually cover once the provider recovers.
+NO_INFO_RESPONSE = "I don't have information on that."
 
 _FOOTBALL_KEYWORDS = {
     "football", "soccer", "match", "team", "goal", "score", "player", "league",
@@ -41,39 +51,3 @@ def passes_input_guardrail(question: str, max_length: int) -> bool:
     if any(keyword in lowered for keyword in _FOOTBALL_KEYWORDS):
         return True
     return len(question.split()) <= 6
-
-
-def is_grounded(answer: str, context_texts: list[str]) -> bool:
-    """Lightweight groundedness check — CLAUDE.md §7 step 7: verifies the
-    answer's claims are supported by the retrieved/injected context, without
-    full re-verification. Checks for meaningful token overlap between the
-    answer and the combined context rather than exact substring containment,
-    since a real LLM paraphrases."""
-    if not context_texts:
-        return False
-
-    answer_tokens = set(re.findall(r"[a-z]{4,}", answer.lower()))
-    if not answer_tokens:
-        return False
-
-    context_tokens: set[str] = set()
-    for text in context_texts:
-        context_tokens |= set(re.findall(r"[a-z]{4,}", text.lower()))
-
-    overlap = answer_tokens & context_tokens
-    return len(overlap) / len(answer_tokens) >= 0.3
-
-
-def no_fabricated_live_facts(answer: str, live_context_block: str | None) -> bool:
-    """CLAUDE.md §7 step 7: any claimed score must appear in the injected
-    live-match context block, not be invented. Extracts N-N style scorelines
-    from the answer and confirms each also appears in the live context."""
-    if live_context_block is None:
-        return True  # no live-match claim was even possible to fabricate
-
-    claimed_scores = set(re.findall(r"\b\d+\s*-\s*\d+\b", answer))
-    if not claimed_scores:
-        return True
-
-    live_scores = set(re.findall(r"\b\d+\s*-\s*\d+\b", live_context_block))
-    return claimed_scores.issubset(live_scores)

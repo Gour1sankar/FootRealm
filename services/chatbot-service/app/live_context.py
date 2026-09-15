@@ -47,6 +47,60 @@ async def find_live_match_id(question: str) -> str | None:
     return None
 
 
+_GENERAL_LIVE_MARKERS = {
+    "live", "currently", "right now", "ongoing", "happening", "going on", "today",
+}
+
+
+def is_general_live_query(question: str) -> bool:
+    """Distinguishes "what's live right now" (no team named) from a
+    single-team follow-up — find_live_match_id above only ever matches a
+    named team, so a question like this would otherwise get zero live
+    context injected and the assistant would (correctly, per its own
+    groundedness guardrail) say it has no information, despite match-service
+    actually tracking live matches at that moment."""
+    lowered = question.lower()
+    return any(marker in lowered for marker in _GENERAL_LIVE_MARKERS)
+
+
+async def list_live_match_states() -> list[dict[str, Any]]:
+    """Every currently-tracked match state, regardless of team — powers
+    is_general_live_query's "what's live right now" case."""
+    states: list[dict[str, Any]] = []
+    cursor = 0
+    while True:
+        cursor, keys = await redis_client.scan(cursor, match="match:*:state", count=50)
+        for key in keys:
+            raw = await redis_client.get(key)
+            if raw:
+                states.append(json.loads(raw))
+        if cursor == 0:
+            break
+    return states
+
+
+def format_multi_match_block(states: list[dict[str, Any]]) -> str:
+    if not states:
+        return "No matches are currently live or scheduled."
+    lines = ["Currently tracked matches:"]
+    for s in states:
+        lines.append(
+            f"- {s['home_team']} {s['home_score']}-{s['away_score']} {s['away_team']} "
+            f"({s.get('competition', 'unknown competition')}) "
+            f"— {s.get('status')}, minute {s.get('current_minute', 0)}"
+        )
+    return "\n".join(lines)
+
+
+def multi_state_fingerprint(states: list[dict[str, Any]]) -> str:
+    """Cache-scoping fingerprint for the general "what's live" case — same
+    principle as state_fingerprint below, extended to a whole set of
+    matches so the cached answer invalidates whenever any of them changes
+    (score, status, or a match starting/ending)."""
+    parts = sorted(f"{s.get('id')}:{state_fingerprint(s)}" for s in states)
+    return "|".join(parts)
+
+
 def format_context_block(match_state: dict[str, Any], winprob_state: dict[str, Any] | None) -> str:
     lines = [
         f"Live match: {match_state['home_team']} vs {match_state['away_team']}",

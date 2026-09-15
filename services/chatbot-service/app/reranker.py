@@ -21,6 +21,13 @@ def _get_model() -> CrossEncoder:
     return _model
 
 
+def warm_up() -> None:
+    """Forces the lazy singleton to load now — called from app/main.py's
+    lifespan so a container start pays the HuggingFace Hub resolve + model
+    load cost once at boot, not on some real user's first question."""
+    _get_model()
+
+
 async def rerank(question: str, candidates: list[KBChunk]) -> list[KBChunk]:
     if not candidates:
         return []

@@ -12,13 +12,6 @@ class ChatbotQueryRequest(BaseModel):
     match_id: str | None = None
 
 
-class ChatbotQueryResponse(BaseModel):
-    conversation_id: uuid.UUID
-    answer: str
-    retrieved_chunk_ids: list[uuid.UUID]
-    cached: bool
-
-
 class ConversationResponse(BaseModel):
     id: uuid.UUID
     created_at: datetime

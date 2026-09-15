@@ -1,5 +1,6 @@
 import { FormEvent, useState } from "react";
 import { api } from "../../api/client";
+import { Wordmark } from "../../components/BrandMark";
 import { useAuth } from "./AuthContext";
 
 export function AuthPage() {
@@ -29,52 +30,54 @@ export function AuthPage() {
   }
 
   return (
-    <div className="auth-page">
-      <h1>FootRealm</h1>
-      <div className="auth-tabs">
-        <button type="button" className={mode === "login" ? "active" : ""} onClick={() => setMode("login")}>
-          Log in
-        </button>
-        <button
-          type="button"
-          className={mode === "register" ? "active" : ""}
-          onClick={() => setMode("register")}
-        >
-          Register
-        </button>
+    <div className="auth-screen">
+      <div className="auth-page">
+        <Wordmark />
+        <div className="auth-tabs">
+          <button type="button" className={mode === "login" ? "active" : ""} onClick={() => setMode("login")}>
+            Log in
+          </button>
+          <button
+            type="button"
+            className={mode === "register" ? "active" : ""}
+            onClick={() => setMode("register")}
+          >
+            Register
+          </button>
+        </div>
+        <form onSubmit={handleSubmit}>
+          {mode === "register" && (
+            <>
+              <label>
+                Email
+                <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              </label>
+              <label>
+                Display name
+                <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required />
+              </label>
+            </>
+          )}
+          <label>
+            Username
+            <input value={username} onChange={(e) => setUsername(e.target.value)} required />
+          </label>
+          <label>
+            Password
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              minLength={8}
+            />
+          </label>
+          {error && <p className="error">{error}</p>}
+          <button type="submit" className="primary" disabled={submitting}>
+            {submitting ? "Please wait…" : mode === "login" ? "Log in" : "Create account"}
+          </button>
+        </form>
       </div>
-      <form onSubmit={handleSubmit}>
-        {mode === "register" && (
-          <>
-            <label>
-              Email
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-            </label>
-            <label>
-              Display name
-              <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required />
-            </label>
-          </>
-        )}
-        <label>
-          Username
-          <input value={username} onChange={(e) => setUsername(e.target.value)} required />
-        </label>
-        <label>
-          Password
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            minLength={8}
-          />
-        </label>
-        {error && <p className="error">{error}</p>}
-        <button type="submit" disabled={submitting}>
-          {submitting ? "Please wait…" : mode === "login" ? "Log in" : "Create account"}
-        </button>
-      </form>
     </div>
   );
 }

@@ -41,3 +41,12 @@ class TokenResponse(BaseModel):
 class ProfileUpdateRequest(BaseModel):
     display_name: str | None = None
     avatar_url: str | None = None
+
+
+class UserSearchResult(BaseModel):
+    id: uuid.UUID
+    username: str
+    display_name: str
+    avatar_url: str | None
+
+    model_config = {"from_attributes": True}

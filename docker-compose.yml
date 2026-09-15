@@ -100,190 +100,77 @@ services:
     entrypoint: >
       /bin/sh -c "
       mc alias set local http://minio:9000 $$MINIO_ROOT_USER $$MINIO_ROOT_PASSWORD &&
-      mc mb -p local/$$MINIO_BUCKET_MODELS || true
+      mc mb -p local/$$MINIO_BUCKET_MODELS || true &&
+      mc mb -p local/$$MINIO_BUCKET_AVATARS || true
       "
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
       MINIO_BUCKET_MODELS: ${MINIO_BUCKET_MODELS}
+      MINIO_BUCKET_AVATARS: ${MINIO_BUCKET_AVATARS}
 
-  auth-service:
+  # Consolidated backend (CLAUDE.md §9) — auth, ingestion, match, winprob,
+  # social, club, chat, notification, merged from 8 separate services into
+  # one container/process (services/api-service/app/<module>/). ingestion's
+  # routes (/ingestion/*) are never routed by nginx (CLAUDE.md §3/§5) even
+  # though they now live in the same container as everything else that is
+  # — nginx simply has no location block for that prefix (see
+  # gateway/nginx/conf.d/routes.conf).
+  api-service:
     build:
       context: .
-      dockerfile: services/auth-service/Dockerfile
+      dockerfile: services/api-service/Dockerfile
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql+asyncpg://${AUTH_DB_USER}:${AUTH_DB_PASSWORD}@postgres:5432/${AUTH_DB_NAME}
-      ACCESS_TOKEN_TTL_MINUTES: ${AUTH_ACCESS_TOKEN_TTL_MINUTES}
-      REFRESH_TOKEN_TTL_DAYS: ${AUTH_REFRESH_TOKEN_TTL_DAYS}
-      PRIVATE_KEY_PATH: ${AUTH_PRIVATE_KEY_PATH}
-      PUBLIC_KEY_PATH: ${AUTH_PUBLIC_KEY_PATH}
-      JWT_KID: ${AUTH_JWT_KID}
-      JWT_ISSUER: ${AUTH_JWT_ISSUER}
+      # auth module
+      AUTH_DATABASE_URL: postgresql+asyncpg://${AUTH_DB_USER}:${AUTH_DB_PASSWORD}@postgres:5432/${AUTH_DB_NAME}
+      AUTH_ACCESS_TOKEN_TTL_MINUTES: ${AUTH_ACCESS_TOKEN_TTL_MINUTES}
+      AUTH_REFRESH_TOKEN_TTL_DAYS: ${AUTH_REFRESH_TOKEN_TTL_DAYS}
+      AUTH_PRIVATE_KEY_PATH: ${AUTH_PRIVATE_KEY_PATH}
+      AUTH_PUBLIC_KEY_PATH: ${AUTH_PUBLIC_KEY_PATH}
+      AUTH_JWT_KID: ${AUTH_JWT_KID}
+      AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER}
+      MINIO_BUCKET_AVATARS: ${MINIO_BUCKET_AVATARS}
+      # ingestion module
+      INGESTION_DATABASE_URL: postgresql+asyncpg://${INGESTION_DB_USER}:${INGESTION_DB_PASSWORD}@postgres:5432/${INGESTION_DB_NAME}
+      INGESTION_PROVIDER: ${INGESTION_PROVIDER}
+      INGESTION_FOOTBALL_DATA_API_KEY: ${INGESTION_FOOTBALL_DATA_API_KEY}
+      INGESTION_FOOTBALL_DATA_COMPETITION: ${INGESTION_FOOTBALL_DATA_COMPETITION}
+      INGESTION_FOOTBALL_DATA_POLL_INTERVAL_SECONDS: ${INGESTION_FOOTBALL_DATA_POLL_INTERVAL_SECONDS}
+      # match module
+      MATCH_DATABASE_URL: postgresql+asyncpg://${MATCH_DB_USER}:${MATCH_DB_PASSWORD}@postgres:5432/${MATCH_DB_NAME}
+      # winprob module (+ MinIO for the real trained model)
+      WINPROB_DATABASE_URL: postgresql+asyncpg://${WINPROB_DB_USER}:${WINPROB_DB_PASSWORD}@postgres:5432/${WINPROB_DB_NAME}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET_MODELS: ${MINIO_BUCKET_MODELS}
+      # social module
+      SOCIAL_DATABASE_URL: postgresql+asyncpg://${SOCIAL_DB_USER}:${SOCIAL_DB_PASSWORD}@postgres:5432/${SOCIAL_DB_NAME}
+      # club module
+      CLUB_DATABASE_URL: postgresql+asyncpg://${CLUB_DB_USER}:${CLUB_DB_PASSWORD}@postgres:5432/${CLUB_DB_NAME}
+      # chat module — stays on MongoDB, not Postgres
+      CHAT_MONGO_URL: ${CHAT_MONGO_URL}
+      # notification module
+      NOTIF_DATABASE_URL: postgresql+asyncpg://${NOTIF_DB_USER}:${NOTIF_DB_PASSWORD}@postgres:5432/${NOTIF_DB_NAME}
+      # shared by every module (app/shared_config.py) / JWT verification
+      REDIS_URL: ${REDIS_URL}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
       JWKS_URL: ${JWKS_URL}
       JWKS_CACHE_TTL_SECONDS: 600
     volumes:
-      - ./services/auth-service/app:/app/app
+      - ./services/api-service/app:/app/app
       - auth_keys:/app/keys
     ports:
-      - "8001:8000"  # dev convenience — Swagger UI at localhost:8001/docs
-    depends_on:
-      postgres:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  # Never routed by nginx (CLAUDE.md §3/§5) — internal Docker network only.
-  # The 8002 mapping below is dev-only (Swagger UI / simulate endpoint);
-  # it does not go through the gateway and CLAUDE.md's "not exposed via
-  # the gateway" still holds.
-  ingestion-service:
-    build:
-      context: .
-      dockerfile: services/ingestion-service/Dockerfile
-    restart: unless-stopped
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${INGESTION_DB_USER}:${INGESTION_DB_PASSWORD}@postgres:5432/${INGESTION_DB_NAME}
-      REDIS_URL: ${REDIS_URL}
-      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
-    volumes:
-      - ./services/ingestion-service/app:/app/app
-    ports:
-      - "8002:8000"  # dev convenience — Swagger UI at localhost:8002/docs
+      - "8001:8000"  # dev convenience — one Swagger UI at localhost:8001/docs for every merged module
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  match-service:
-    build:
-      context: .
-      dockerfile: services/match-service/Dockerfile
-    restart: unless-stopped
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${MATCH_DB_USER}:${MATCH_DB_PASSWORD}@postgres:5432/${MATCH_DB_NAME}
-      REDIS_URL: ${REDIS_URL}
-      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
-    volumes:
-      - ./services/match-service/app:/app/app
-    ports:
-      - "8003:8000"  # dev convenience — Swagger UI at localhost:8003/docs
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  winprob-service:
-    build:
-      context: .
-      dockerfile: services/winprob-service/Dockerfile
-    restart: unless-stopped
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${WINPROB_DB_USER}:${WINPROB_DB_PASSWORD}@postgres:5432/${WINPROB_DB_NAME}
-      REDIS_URL: ${REDIS_URL}
-      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
-    volumes:
-      - ./services/winprob-service/app:/app/app
-    ports:
-      - "8004:8000"  # dev convenience — Swagger UI at localhost:8004/docs
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  social-service:
-    build:
-      context: .
-      dockerfile: services/social-service/Dockerfile
-    restart: unless-stopped
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${SOCIAL_DB_USER}:${SOCIAL_DB_PASSWORD}@postgres:5432/${SOCIAL_DB_NAME}
-      REDIS_URL: ${REDIS_URL}
-      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
-      JWKS_URL: ${JWKS_URL}
-      JWKS_CACHE_TTL_SECONDS: 600
-    volumes:
-      - ./services/social-service/app:/app/app
-    ports:
-      - "8005:8000"  # dev convenience — Swagger UI at localhost:8005/docs
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  club-service:
-    build:
-      context: .
-      dockerfile: services/club-service/Dockerfile
-    restart: unless-stopped
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${CLUB_DB_USER}:${CLUB_DB_PASSWORD}@postgres:5432/${CLUB_DB_NAME}
-      REDIS_URL: ${REDIS_URL}
-      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
-      JWKS_URL: ${JWKS_URL}
-      JWKS_CACHE_TTL_SECONDS: 600
-    volumes:
-      - ./services/club-service/app:/app/app
-    ports:
-      - "8006:8000"  # dev convenience — Swagger UI at localhost:8006/docs
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  chat-service:
-    build:
-      context: .
-      dockerfile: services/chat-service/Dockerfile
-    restart: unless-stopped
-    environment:
-      MONGO_URL: ${CHAT_MONGO_URL}
-      REDIS_URL: ${REDIS_URL}
-      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
-      JWKS_URL: ${JWKS_URL}
-      JWKS_CACHE_TTL_SECONDS: 600
-    volumes:
-      - ./services/chat-service/app:/app/app
-    ports:
-      - "8007:8000"  # dev convenience — Swagger UI at localhost:8007/docs
-    depends_on:
       mongo:
         condition: service_healthy
-      redis:
+      minio:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -291,31 +178,28 @@ services:
       timeout: 5s
       retries: 10
 
-  notification-service:
+  # Offline winprob model training — CLAUDE.md §6. `profiles: ["tools"]`
+  # keeps this out of `docker compose up`; run explicitly via
+  # `docker compose run --rm winprob-train`. Reuses api-service's own
+  # image (same deps needed: xgboost, minio client, DB access), entrypoint
+  # overridden to the training script instead of the API server.
+  winprob-train:
     build:
       context: .
-      dockerfile: services/notification-service/Dockerfile
-    restart: unless-stopped
+      dockerfile: services/api-service/Dockerfile
+    profiles: ["tools"]
     environment:
-      DATABASE_URL: postgresql+asyncpg://${NOTIF_DB_USER}:${NOTIF_DB_PASSWORD}@postgres:5432/${NOTIF_DB_NAME}
-      REDIS_URL: ${REDIS_URL}
-      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
-      JWKS_URL: ${JWKS_URL}
-      JWKS_CACHE_TTL_SECONDS: 600
-    volumes:
-      - ./services/notification-service/app:/app/app
-    ports:
-      - "8008:8000"  # dev convenience — Swagger UI at localhost:8008/docs
+      WINPROB_DATABASE_URL: postgresql+asyncpg://${WINPROB_DB_USER}:${WINPROB_DB_PASSWORD}@postgres:5432/${WINPROB_DB_NAME}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET_MODELS: ${MINIO_BUCKET_MODELS}
+    entrypoint: ["python", "/app/training/winprob/train.py"]
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
+      minio:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
 
   chatbot-service:
     build:
@@ -331,14 +215,32 @@ services:
       LLM_PROVIDER: ${LLM_PROVIDER}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GEMINI_MODEL: ${GEMINI_MODEL}
       EMBEDDING_MODEL_NAME: ${EMBEDDING_MODEL_NAME}
       RERANK_MODEL_NAME: ${RERANK_MODEL_NAME}
       CHATBOT_RATE_LIMIT_PER_MINUTE: ${CHATBOT_RATE_LIMIT_PER_MINUTE}
       CHATBOT_RATE_LIMIT_PER_DAY: ${CHATBOT_RATE_LIMIT_PER_DAY}
       CHATBOT_CACHE_SIM_THRESHOLD: ${CHATBOT_CACHE_SIM_THRESHOLD}
       CHATBOT_GENERAL_CACHE_TTL_SECONDS: ${CHATBOT_GENERAL_CACHE_TTL_SECONDS}
+      # huggingface_hub's newer "Xet" transfer backend (hf-xet, pulled in
+      # transitively by sentence-transformers) is a Rust extension that
+      # makes its own network calls outside httpx's logging — a stall there
+      # is silent and indistinguishable from a real hang. Disabling it keeps
+      # downloads on the plain, observable HTTPS path.
+      HF_HUB_DISABLE_XET: "1"
+      # httpx's own GET to HF's CDN was observed to stall indefinitely with
+      # no timeout (2+ minutes, zero progress) even though a plain `curl` to
+      # the same URL made steady progress — the underlying connection can
+      # apparently just die without erroring. A short timeout here forces
+      # huggingface_hub's built-in retry-with-backoff to reconnect instead
+      # of waiting forever on a dead connection.
+      HF_HUB_DOWNLOAD_TIMEOUT: "10"
     volumes:
       - ./services/chatbot-service/app:/app/app
+      # Persists downloaded model weights across recreates — see the
+      # top-level `volumes:` entry for why.
+      - hf_model_cache:/root/.cache/huggingface
     ports:
       - "8009:8000"  # dev convenience — Swagger UI at localhost:8009/docs
     depends_on:
@@ -366,6 +268,10 @@ services:
       DATABASE_URL: postgresql+asyncpg://${CHATBOT_DB_USER}:${CHATBOT_DB_PASSWORD}@postgres:5432/${CHATBOT_DB_NAME}
       REDIS_URL: ${REDIS_URL}
       EMBEDDING_MODEL_NAME: ${EMBEDDING_MODEL_NAME}
+      HF_HUB_DISABLE_XET: "1"  # see chatbot-service's own entry for why
+      HF_HUB_DOWNLOAD_TIMEOUT: "10"  # see chatbot-service's own entry for why
+    volumes:
+      - hf_model_cache:/root/.cache/huggingface
     entrypoint: ["python", "/app/training/chatbot-kb-ingest/ingest_kb.py"]
     depends_on:
       postgres:
@@ -387,6 +293,12 @@ services:
       LLM_PROVIDER: ${LLM_PROVIDER}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GEMINI_MODEL: ${GEMINI_MODEL}
+      HF_HUB_DISABLE_XET: "1"  # see chatbot-service's own entry for why
+      HF_HUB_DOWNLOAD_TIMEOUT: "10"  # see chatbot-service's own entry for why
+    volumes:
+      - hf_model_cache:/root/.cache/huggingface
     entrypoint: ["python", "/app/training/chatbot-eval/run_eval.py"]
     depends_on:
       postgres:
@@ -401,19 +313,7 @@ services:
     ports:
       - "8080:80"
     depends_on:
-      auth-service:
-        condition: service_healthy
-      match-service:
-        condition: service_healthy
-      chat-service:
-        condition: service_healthy
-      notification-service:
-        condition: service_healthy
-      winprob-service:
-        condition: service_healthy
-      social-service:
-        condition: service_healthy
-      club-service:
+      api-service:
         condition: service_healthy
       chatbot-service:
         condition: service_healthy
@@ -438,3 +338,9 @@ volumes:
   mongo_data:
   minio_data:
   auth_keys:
+  # Persists chatbot-service's downloaded HF models (MiniLM embedder,
+  # cross-encoder re-ranker) across container recreates. Without this, every
+  # rebuild/recreate re-fetches both models from huggingface.co from
+  # scratch — normally just slow (~30-60s), but observed to hang entirely
+  # when HF's CDN is having a bad moment, since there was no local fallback.
+  hf_model_cache:

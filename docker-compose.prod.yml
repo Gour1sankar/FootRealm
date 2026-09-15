@@ -1,0 +1,82 @@
+# Production overlay — CLAUDE.md §9, plan.md Phase 8. Merges on top of the
+# base docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# What changes from dev, and why:
+#   - No bind-mounted app/ dirs — every service runs the code baked into
+#     its built image, not a live host directory (`volumes: !override []` clears the
+#     base file's bind mount; named volumes like pg_data are unaffected
+#     since they're declared at the top-level `volumes:` key, not per
+#     service).
+#   - UVICORN_RELOAD=false — entrypoint.sh (both api-service and
+#     chatbot-service) drops `--reload` and runs multiple uvicorn workers
+#     instead (see services/*/entrypoint.sh).
+#   - Postgres/Redis/Mongo/MinIO no longer publish host ports — nothing
+#     outside the Docker network needs them; only nginx and (if you choose
+#     to keep it) the frontend should be reachable from the host.
+#   - api-service's and chatbot-service's dev-convenience Swagger ports
+#     (8001, 8009) are removed — in production the gateway (nginx) is the
+#     only intended entry point, consistent with CLAUDE.md §5's routing
+#     table.
+#   - frontend builds via Dockerfile.prod (static Vite build served by
+#     plain nginx) instead of the dev server.
+#   - restart: always instead of unless-stopped, so the stack comes back
+#     after a host reboot without a manual `docker compose up`.
+#
+# See docs/deployment.md for the full operational walkthrough (secrets,
+# TLS, and what's still a manual/operator decision).
+
+services:
+  postgres:
+    restart: always
+    ports: !override []
+
+  redis:
+    restart: always
+    ports: !override []
+
+  mongo:
+    restart: always
+    ports: !override []
+
+  minio:
+    restart: always
+    ports: !override []
+
+  api-service:
+    restart: always
+    environment:
+      UVICORN_RELOAD: "false"
+    # Clears the dev bind-mount, but — unlike the other services below —
+    # must keep the auth_keys named volume: it holds auth-service's RS256
+    # private key (services/api-service/app/auth/keys.py), generated once
+    # and expected to persist across restarts. A bare `!override []` here
+    # would silently wipe that mount too, forcing a fresh keypair (and
+    # therefore invalidating every previously-issued JWT) on every prod
+    # restart — a real bug the original per-service prod overrides had
+    # before this consolidation, fixed here.
+    volumes: !override
+      - auth_keys:/app/keys
+    ports: !override []
+
+  chatbot-service:
+    restart: always
+    environment:
+      UVICORN_RELOAD: "false"
+    volumes: !override []
+    ports: !override []
+
+  nginx:
+    restart: always
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL}
+    restart: always
+    volumes: !override []
+    # No ports override needed — Dockerfile.prod's nginx.prod.conf listens
+    # on 5173 directly, matching the base file's existing "5173:5173"
+    # mapping.
