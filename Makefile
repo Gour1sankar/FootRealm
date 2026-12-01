@@ -1,6 +1,6 @@
 COMPOSE = docker compose --env-file .env
 
-.PHONY: up down logs ps build restart auth-logs auth-shell
+.PHONY: up down logs ps build restart api-logs api-shell
 
 up:
 	$(COMPOSE) up -d --build
@@ -20,8 +20,8 @@ build:
 restart:
 	$(COMPOSE) restart
 
-auth-logs:
-	$(COMPOSE) logs -f auth-service
+api-logs:
+	$(COMPOSE) logs -f api-service
 
-auth-shell:
-	$(COMPOSE) exec auth-service /bin/sh
+api-shell:
+	$(COMPOSE) exec api-service /bin/sh

@@ -147,22 +147,79 @@ class FootballDataProvider(MatchDataProvider):
         away_score = full_time.get("away") or 0
         minute = _estimate_minute(kickoff_time, status)
 
+        # football-data.org has been observed serving a stale pre-match
+        # snapshot (status SCHEDULED/TIMED, null score) for matches whose
+        # real kickoff was hours ago and have already finished — flipping
+        # unpredictably between that stale snapshot and the correct
+        # post-match one across different polls seconds apart (confirmed
+        # live: the same match read FINISHED 4-0 on one poll and
+        # TIMED/null a few polls later). A match reporting "not started"
+        # long after its own kickoff time is self-evidently wrong, so
+        # skip this poll's data for it entirely — don't seed, don't
+        # update, don't publish — rather than treat stale data as a
+        # legitimate reset back to scheduled. A later poll with
+        # consistent data will seed/process normally.
+        if status in _SCHEDULED_STATUSES and datetime.now(timezone.utc) - kickoff_time > timedelta(hours=3):
+            return
+
+        # First sight of this match in this process's lifetime: seed state
+        # from the current snapshot instead of _MatchState's zero-defaults,
+        # and emit nothing but match.scheduled (if it hasn't kicked off
+        # yet). self._state is purely in-process memory with no
+        # persistence, so it resets on every restart (routine in dev under
+        # uvicorn --reload, but a real risk in prod too) — without this
+        # guard, the very next poll after a reset sees every already-live
+        # or already-finished match's score jump from 0 to its real
+        # current value and "discovers" a burst of fake match.goal events
+        # (plus a duplicate match.fulltime) for goals that were already
+        # correctly recorded before the restart.
+        first_sight = match_id not in self._state
         state = self._state.setdefault(match_id, _MatchState())
         state.kickoff_time = kickoff_time
 
-        # match.scheduled — once, the first time this match is seen.
-        if not state.scheduled_emitted:
-            await publish(
-                "match.scheduled",
-                match_id,
-                {
-                    "home_team": home_team,
-                    "away_team": away_team,
-                    "competition": competition,
-                    "kickoff_time": kickoff_time.isoformat(),
-                },
-            )
+        if first_sight:
             state.scheduled_emitted = True
+            state.kickoff_emitted = status not in _SCHEDULED_STATUSES
+            state.halftime_emitted = status == "PAUSED"
+            state.fulltime_emitted = status in _FINISHED_STATUSES
+            state.home_score = home_score
+            state.away_score = away_score
+            if status in _SCHEDULED_STATUSES:
+                await publish(
+                    "match.scheduled",
+                    match_id,
+                    {
+                        "home_team": home_team,
+                        "away_team": away_team,
+                        "competition": competition,
+                        "kickoff_time": kickoff_time.isoformat(),
+                    },
+                )
+            return
+
+        # Once a match has ever been recorded as finished, nothing about
+        # it can legitimately change again — permanently stop processing
+        # it, rather than trusting a later poll's score/status again.
+        # Without this, a single flaky/incomplete API response at the
+        # exact moment of first_sight (status correctly read as FINISHED,
+        # but that same response's score transiently 0) seeds a bad
+        # baseline that the guard below can't catch — the next *good* poll
+        # isn't a decrease from a bad 0, so it sails through and replays
+        # a full catch-up goal burst (confirmed live: this is exactly what
+        # was still happening after the first two fixes).
+        if state.fulltime_emitted:
+            return
+
+        # Guard against football-data.org's free tier occasionally
+        # returning a transiently incomplete score for this match (e.g.
+        # `score.fullTime.home` momentarily missing/null, read above as
+        # 0) — a real scoreline never decreases, so treat an apparent
+        # drop as bad data for this poll and ignore it entirely, rather
+        # than regressing `state` and manufacturing a fake "catch-up"
+        # goal burst the moment the next poll returns the real value
+        # again (confirmed live: this is exactly what was happening).
+        if home_score < state.home_score or away_score < state.away_score:
+            return
 
         # match.kickoff — once, on the first observed transition into a
         # live status.
@@ -173,20 +230,23 @@ class FootballDataProvider(MatchDataProvider):
         # match.goal — one event per unit of score increase since last
         # poll, inferred from the scoreline delta (free tier has no
         # scorer-level event feed, so `scorer` is omitted rather than
-        # invented).
+        # invented). Each synthesized event carries the scoreline as it
+        # stood after *that* goal, not the final score repeated — so a
+        # multi-goal gap between polls still reads as 1-0, 2-0, 3-0, not
+        # "4-0" four times over.
         if home_score > state.home_score:
-            for _ in range(home_score - state.home_score):
+            for new_home_score in range(state.home_score + 1, home_score + 1):
                 await publish(
                     "match.goal",
                     match_id,
-                    {"team": "home", "minute": minute, "home_score": home_score, "away_score": away_score},
+                    {"team": "home", "minute": minute, "home_score": new_home_score, "away_score": state.away_score},
                 )
         if away_score > state.away_score:
-            for _ in range(away_score - state.away_score):
+            for new_away_score in range(state.away_score + 1, away_score + 1):
                 await publish(
                     "match.goal",
                     match_id,
-                    {"team": "away", "minute": minute, "home_score": home_score, "away_score": away_score},
+                    {"team": "away", "minute": minute, "home_score": home_score, "away_score": new_away_score},
                 )
         state.home_score = home_score
         state.away_score = away_score
